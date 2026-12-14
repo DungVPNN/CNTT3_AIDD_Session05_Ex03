@@ -92,6 +92,47 @@ createServer(async (request, response) => {
       return send(response, 500, {error: 'Không thể đổi giờ'});
     }
   }
+  const changeRoomMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/change-room$/);
+  if (request.method === 'PATCH' && changeRoomMatch) {
+    const id = Number(changeRoomMatch[1]);
+    let body;
+    try {
+      body = await readJson(request);
+    } catch {
+      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    }
+    const current = db
+      .prepare('SELECT id, room_id AS roomId, owner, title, date, start_time AS startTime, end_time AS endTime FROM bookings WHERE id = ? AND cancelled_at IS NULL')
+      .get(id);
+    if (!current) return send(response, 404, {error: 'Không tìm thấy'});
+    const roomId = Number(body?.roomId);
+    const roomExists = Number.isInteger(roomId) && db.prepare('SELECT id FROM rooms WHERE id = ?').get(roomId);
+    if (!roomExists || roomId === current.roomId) {
+      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    }
+    const clash = db
+      .prepare(
+        'SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND id != ? AND start_time < ? AND end_time > ?',
+      )
+      .get(roomId, current.date, id, current.endTime, current.startTime);
+    if (clash) return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL').run(
+        new Date().toISOString(),
+        id,
+      );
+      const inserted = db
+        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(roomId, current.owner, current.title, current.date, current.startTime, current.endTime);
+      const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(Number(inserted.lastInsertRowid));
+      db.exec('COMMIT');
+      return send(response, 200, {ok: true, booking, previousBookingId: id});
+    } catch {
+      db.exec('ROLLBACK');
+      return send(response, 500, {error: 'Không thể đổi phòng'});
+    }
+  }
   const cancelMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/cancel$/);
   if (request.method === 'PATCH' && cancelMatch) {
     const id = Number(cancelMatch[1]);

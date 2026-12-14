@@ -1,3 +1,0 @@
-PATCH /api/bookings/1/reschedule
-HTTP 404
-{"error":"Không tìm thấy"}
